@@ -4,7 +4,6 @@ import {
   KhrValidationError,
   claimBundleMount,
   releaseBundleMount,
-  type JointCollider,
   type JointRuntime,
   type KhrAssetBundle,
   type KhrBodySpec,
@@ -34,16 +33,25 @@ export interface HeldItemProps {
   readonly userData?: Record<string, unknown>;
 }
 
+interface HeldJointEntry extends JointRuntime {
+  restPosition: THREE.Vector3;
+  restQuaternion: THREE.Quaternion;
+  q: number;
+  v: number;
+  inertia: number;
+  limitStiffness: number | null;
+  limitDamping: number;
+}
+
 const _axis = new THREE.Vector3();
 const _com = new THREE.Vector3();
 const _invQ = new THREE.Quaternion();
 const _worldPos = new THREE.Vector3();
 const _worldQuat = new THREE.Quaternion();
-
-let nextHeldAssemblyId = 100_000;
+const _stepQuat = new THREE.Quaternion();
 
 function effectiveInertia(body: KhrBodySpec, joint: KhrJointSpec): number {
-  if (joint.kind === "fixed") return 0;
+  if (joint.kind === "fixed") return 1;
   if (joint.kind === "prismatic") return body.mass > 0 ? body.mass : 1;
   _axis.fromArray(joint.axis).normalize();
   _invQ.fromArray(body.inertiaOrientation).invert();
@@ -56,19 +64,20 @@ function effectiveInertia(body: KhrBodySpec, joint: KhrJointSpec): number {
   return total > 0 ? total : 1;
 }
 
-const poseOf = (b: KhrBodySpec) =>
-  new THREE.Matrix4().compose(
-    new THREE.Vector3().fromArray(b.localPosition),
-    new THREE.Quaternion().fromArray(b.localQuaternion),
-    new THREE.Vector3(1, 1, 1),
-  );
+function clampAndAssignTarget(rt: HeldJointEntry, target: number): number {
+  if (!rt.drive || rt.drive.stiffness === undefined) {
+    throw new KhrValidationError(`Joint "${rt.nodeName}" has no authored drive stiffness; cannot set a position target`);
+  }
+  const clamped = rt.limits ? Math.max(rt.limits[0], Math.min(rt.limits[1], target)) : target;
+  rt.positionTarget = clamped;
+  return clamped;
+}
 
 export function HeldItem({ ref, bundle, socket, bodyRef, parentSocketObject, userData }: HeldItemProps) {
   const registry = useContext(JointRegistryContext);
-  const assemblyId = useMemo(() => nextHeldAssemblyId++, []);
   const rbRef = useRef<RapierRigidBody | null>(null);
   const fallbackSocketRef = useRef<THREE.Group | null>(null);
-  const runtimesRef = useRef<Map<string, JointRuntime>>(new Map());
+  const runtimesRef = useRef<Map<string, HeldJointEntry>>(new Map());
   const mergedUserData = useMemo(() => withExcludeCharacterRay(userData), [userData]);
 
   const colliderEntries = useMemo(() => {
@@ -76,18 +85,12 @@ export function HeldItem({ ref, bundle, socket, bodyRef, parentSocketObject, use
       key: string;
       nodeName: string;
       spec: KhrBodySpec["colliders"][number];
-      local: THREE.Matrix4;
       ref: { current: RapierCollider | null };
     }> = [];
     for (const b of bundle.bodies) {
       for (let k = 0; k < b.colliders.length; k++) {
         const c = b.colliders[k];
-        const local = new THREE.Matrix4().compose(
-          new THREE.Vector3().fromArray(c.localPosition),
-          new THREE.Quaternion().fromArray(c.localQuaternion),
-          new THREE.Vector3(1, 1, 1),
-        );
-        entries.push({ key: `${b.nodeName}:${k}`, nodeName: b.nodeName, spec: c, local, ref: { current: null } });
+        entries.push({ key: `${b.nodeName}:${k}`, nodeName: b.nodeName, spec: c, ref: { current: null } });
       }
     }
     return entries;
@@ -106,25 +109,12 @@ export function HeldItem({ ref, bundle, socket, bodyRef, parentSocketObject, use
     const targetSocket = parentSocketObject ?? bodyRef?.current?.socket(socket) ?? fallbackSocketRef.current;
     if (targetSocket && bundle.scene.parent !== targetSocket) targetSocket.add(bundle.scene);
 
-    const byName = new Map(bundle.bodies.map((b) => [b.nodeName, b]));
-    const rootBody = bundle.bodies.find((b) => !b.joint) ?? bundle.bodies[0];
-    const invRoot = rootBody ? poseOf(rootBody).invert() : new THREE.Matrix4();
-    const runtimes = new Map<string, JointRuntime>();
-
+    const runtimes = new Map<string, HeldJointEntry>();
     for (const b of bundle.bodies) {
       const j = b.joint;
       if (!j) continue;
-      const parentSpec = byName.get(j.connectedNodeName);
-      const inRoot = invRoot.clone().multiply(poseOf(b));
-      const restRelParent =
-        parentSpec && parentSpec.joint ? poseOf(parentSpec).invert().multiply(poseOf(b)) : inRoot;
-      const cols: JointCollider[] = colliderEntries
-        .filter((e) => e.nodeName === b.nodeName)
-        .map((e) => ({ ref: e.ref, local: e.local }));
-
       const d = j.drive;
-      const rt: JointRuntime = {
-        assemblyId,
+      const rt: HeldJointEntry = {
         nodeName: b.nodeName,
         role: j.role ?? b.role,
         kind: j.kind,
@@ -141,18 +131,18 @@ export function HeldItem({ ref, bundle, socket, bodyRef, parentSocketObject, use
         limitStiffness: j.limitStiffness ?? null,
         limitDamping: j.limitDamping ?? 0,
         inertia: effectiveInertia(b, j),
-        parent: null,
-        restRelParent,
-        current: restRelParent.clone(),
-        stamp: -1,
-        colliders: cols,
+        rapierJoint: null,
+        parentBody: null,
+        childBody: null,
+        unlatched: false,
+        detached: false,
+        getCoordinate: () => rt.q,
+        applyTarget: (t: number) => {
+          clampAndAssignTarget(rt, t);
+        },
+        applyImpactImpulse: () => "intact",
       };
       runtimes.set(rt.nodeName, rt);
-    }
-    for (const b of bundle.bodies) {
-      if (!b.joint) continue;
-      const rt = runtimes.get(b.nodeName)!;
-      rt.parent = runtimes.get(b.joint.connectedNodeName) ?? null;
       registry?.add(rt);
     }
     runtimesRef.current = runtimes;
@@ -170,9 +160,50 @@ export function HeldItem({ ref, bundle, socket, bodyRef, parentSocketObject, use
       bundle.scene.quaternion.copy(savedQuat);
       releaseBundleMount(bundle);
     };
-  }, [bundle, socket, bodyRef, parentSocketObject, registry, assemblyId, colliderEntries]);
+  }, [bundle, socket, bodyRef, parentSocketObject, registry]);
 
-  useFrame(() => {
+  useFrame((_, rawDt) => {
+    const dt = Math.min(Math.max(rawDt, 0), 0.05);
+    if (dt > 0 && runtimesRef.current.size > 0) {
+      const substeps = 4;
+      const h = dt / substeps;
+      for (const rt of runtimesRef.current.values()) {
+        if (rt.kind === "fixed") continue;
+        const d = rt.drive;
+        const invM = d?.mode === "acceleration" ? 1 : 1 / rt.inertia;
+        const k = (d?.stiffness ?? 0) * invM;
+        const c = (d?.damping ?? 0) * invM;
+        for (let s = 0; s < substeps; s++) {
+          let acc = 0;
+          if (rt.positionTarget !== null && k > 0) {
+            acc += k * (rt.positionTarget - rt.q);
+          }
+          acc += c * (rt.velocityTarget - rt.v);
+          rt.v = (rt.v + h * acc) / (1 + h * c);
+          rt.q += h * rt.v;
+          if (rt.limits) {
+            if (rt.q < rt.limits[0]) {
+              rt.q = rt.limits[0];
+              if (rt.v < 0) rt.v = 0;
+            } else if (rt.q > rt.limits[1]) {
+              rt.q = rt.limits[1];
+              if (rt.v > 0) rt.v = 0;
+            }
+          }
+        }
+        if (rt.kind === "prismatic") {
+          rt.object.position.set(
+            rt.restPosition.x + rt.axis.x * rt.q,
+            rt.restPosition.y + rt.axis.y * rt.q,
+            rt.restPosition.z + rt.axis.z * rt.q,
+          );
+        } else if (rt.kind === "revolute") {
+          _stepQuat.setFromAxisAngle(rt.axis, rt.q);
+          rt.object.quaternion.copy(rt.restQuaternion).multiply(_stepQuat);
+        }
+      }
+    }
+
     const rb = rbRef.current;
     const targetSocket = parentSocketObject ?? bodyRef?.current?.socket(socket) ?? fallbackSocketRef.current;
     if (!rb || !targetSocket) return;
@@ -184,28 +215,19 @@ export function HeldItem({ ref, bundle, socket, bodyRef, parentSocketObject, use
   });
 
   useImperativeHandle(ref, () => {
-    const applyTarget = (rt: JointRuntime, target: number): number => {
-      if (!rt.drive || rt.drive.stiffness === undefined) {
-        throw new KhrValidationError(`Joint "${rt.nodeName}" has no authored drive stiffness; cannot set a position target`);
-      }
-      const clamped = rt.limits ? Math.max(rt.limits[0], Math.min(rt.limits[1], target)) : target;
-      rt.positionTarget = clamped;
-      return clamped;
-    };
-
     return {
       socket,
       get rigidBody() { return rbRef.current; },
       setJointTarget(nodeName: string, target: number): number {
         const rt = runtimesRef.current.get(nodeName);
         if (!rt) throw new KhrValidationError(`@khr3/body: HeldItem has no joint named "${nodeName}"`);
-        return applyTarget(rt, target);
+        return clampAndAssignTarget(rt, target);
       },
       setRoleTarget(role: string, target: number): number {
         let matched = false;
         let clamped = target;
         for (const rt of runtimesRef.current.values()) {
-          if (rt.role === role) { clamped = applyTarget(rt, target); matched = true; }
+          if (rt.role === role) { clamped = clampAndAssignTarget(rt, target); matched = true; }
         }
         if (!matched) throw new KhrValidationError(`@khr3/body: HeldItem has no joint with role "${role}"`);
         return clamped;

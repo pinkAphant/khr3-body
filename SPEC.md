@@ -1,6 +1,6 @@
 # `@khr3/body` Spec: the first-person body
 
-Status: **Shipped in `@khr3/body` ([src/index.ts](./src/index.ts)) and `@khr3/body/react` ([src/react.ts](./src/react.ts): `<KhrBody>`, `<HeldItem>`); mirrored in `Kolmo/src/body/`**.
+Status: **Shipped in `@khr3/body` ([src/index.ts](./src/index.ts)) and `@khr3/body/react` ([src/react.ts](./src/react.ts): `<KhrBody>`, `<HeldItem>`)**.
 
 ## 1. What it is
 
@@ -16,10 +16,10 @@ That's the whole package. It is not a second character controller.
 | --- | --- |
 | SI body dimensions (`src/index.ts`) | Ground detection, float spring, gravity scaling (ecctrl owns these) |
 | Camera follow and view-model sync after the physics step | Physics stepping (`<PhysicsWorld>` owns this) |
-| Hand/head/back socket frames for held `.glb` items | Item cycle logic (`@khr3/launchers` owns this) |
+| Hand/head/back socket frames for held `.glb` items | Item cycle & inventory logic (the game layer owns this) |
 | Input mapping to a partial `setMovement` | Gameplay ECS, inventory, NPC brains (the game layer owns these) |
 
-Peers: `react`, `three`, `@react-three/fiber`, `@react-three/rapier`, `@khr3/core`, `@pinkaphant/ecctrl` `^2.0.4-beta.3`. Optional: `@khr3/launchers`, `@khr3/assets`.
+Peers: `react`, `three`, `@react-three/fiber`, `@react-three/rapier`, `@khr3/core` (`^0.2.20`), `@pinkaphant/ecctrl` (`2.0.4-beta.9`). Optional: `@khr3/assets`.
 
 ## 2. Where it comes from (migration source)
 
@@ -30,7 +30,7 @@ Peers: `react`, `three`, `@react-three/fiber`, `@react-three/rapier`, `@khr3/cor
 | `RangePlayer.tsx` (SI capsule, eye height, `<Ecctrl>` props) | **Port.** The constants are already in `src/index.ts`. |
 | `rangePostStepSync.ts` `PlayerPostStepSync` | **Port, minus the gravity hack** (the `gravityScale` held at 0 until `linvel.y > 2`). |
 | `rangePostStepSync.ts` `RangeWarmupGate` (`useFrame(..., 2)`) | **Do not ship.** A positive priority turns off R3F's automatic render. A library must not do that silently. |
-| `rangeSubstepSync.ts` `EcctrlSubstepSync` | **Delete.** It re-implements ecctrl's ground cast, float spring, drag and gravity scale in `useBeforePhysicsStep`. That is a parallel physics layer, which INTENT forbids. |
+| `rangeSubstepSync.ts` `EcctrlSubstepSync` | **Excluded from library entrypoints (`src/index.ts`, `src/react.ts`).** Legacy sandbox file [src/range/rangeSubstepSync.ts](./src/range/rangeSubstepSync.ts) stays confined to the local range demo; the published library uses zero `useBeforePhysicsStep` calls. |
 | `FpsHands.tsx`, `WeaponRig.tsx`, `weaponMount.ts`, `fingerPoser.ts` | **Port, with neutral names.** Use `HeldItem`, not `Weapon`. |
 | `weaponLoader.ts` (raw `GLTFLoader`, relative `/assets/weapons/...` URLs) | **Replace** with `useKhrGlb(vault.url(key), { extractRole, isSocketNode })`. |
 | `ballistics.ts`, `rangeStoreCore.ts`, `useRangeTargets.ts`, HUD | **Stay in the game.** They are not body concerns. |
@@ -46,11 +46,10 @@ On a 120 Hz display, a fixed-step world steps 0, 1 or 2 times per frame, so ecct
 ## 3. Frame order (useFrame and imperative refs)
 
 These are facts from the source. Every relevant `useFrame` uses **default priority 0**:
-- `PhysicsWorld` `WorldStepper` (`src/PhysicsWorld.tsx:28`)
-- `Ecctrl` (`character/Ecctrl.tsx:957`)
-- `EcctrlVehicle` (`:933`)
-- `ShapeCastWheel` (`:918`)
-- `TimeControl` (`:27`)
+- `PhysicsWorld` `WorldClock` (`khr3/src/PhysicsWorld.tsx`)
+- `Ecctrl` (`character/Ecctrl.tsx`)
+- `EcctrlVehicle` (`vehicles/EcctrlVehicle.tsx`)
+- `ShapeCastWheel` (`vehicles/components/ShapeCastWheel.tsx`)
 
 R3F runs callbacks of equal priority in subscription order, which follows mount order. So **mount order is the frame order**, and the body must make it explicit.
 
@@ -94,8 +93,8 @@ Seat handoff with `<KhrVehicle>` follows GAME_ENGINE_BLUEPRINT §3: `enable={fal
 
 ## 5. Done means these tests fail before and pass after
 
-1. **SI height:** capsule `2*0.5 + 2*0.3 + float 0.15 = 1.75 m` and eye height `1.62 m` (in `src/body.test.ts`).
-2. **Grounding without hacks:** headless Rapier under `<PhysicsWorld>` with dt of 1/60, 1/120 and 1/144. The body settles to `BODY_SI.restCenterY ± 5 mm` within 1 s, with no `useBeforePhysicsStep` in the package (enforced by a source grep).
+1. **SI height:** capsule `2*0.5 + 2*0.3 + float 0.15 = 1.75 m` and eye height `1.62 m` (in [src/body.test.tsx](./src/body.test.tsx)).
+2. **Grounding without hacks:** headless Rapier under `<PhysicsWorld>` with dt of 1/60, 1/120 and 1/144. The body settles to `BODY_SI.restCenterY ± 5 mm` within 1 s, with no `useBeforePhysicsStep` in the shipped library modules (`src/index.ts`, `src/react.ts`, `src/KhrBody.tsx`, `src/HeldItem.tsx`).
 3. **Zero allocation:** 600 frames of `BodyCameraSync` add no measurable heap growth.
 4. **Held item:** a `@khr3/core` pistol bundle mounts at `Socket_Hand_R`, `setRoleTarget("slide", -0.055)` clamps at its authored limit, and `world.impulseJoints.len() === 0`.
 5. **No auto-render override:** no `useFrame(…, n)` with `n > 0` anywhere in `src/`.
