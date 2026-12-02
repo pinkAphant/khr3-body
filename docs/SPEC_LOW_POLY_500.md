@@ -1,5 +1,7 @@
 # Tier 1 Spec: The 500-Tri Challenge (PSX++ / N64++)
 
+> **Status (Design Spec)**: `npc_psx_m.glb` and `npc_psx_f.glb` are future asset targets, not yet checked into `@khr3/body` ([`../src/index.ts`](../src/index.ts)); active procedural/imported humanoid character authoring lives in [`../../threejs-khr-body/README.md`](../../threejs-khr-body/README.md).
+
 Goal: Build **2 chunky, charming ~500-triangle base meshes** (1 Male, 1 Female) whose silhouettes are intentionally slightly ambiguous so **albedo-only clothing** reads immediately—no extra geometry required for shirts, jackets, pants, or uniforms.
 
 ---

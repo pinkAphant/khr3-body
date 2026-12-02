@@ -1,6 +1,6 @@
 # Tier 2 Spec: Modular Fitted Clothing (Dreamcast++ / PS2 HD)
 
-> **Status**: Parked for Phase 2 — keeping ideas captured while we sprint on the [500-Tri Challenge](./SPEC_LOW_POLY_500.md).
+> **Status**: Parked for Phase 2 in `@khr3/body` — keeping ideas captured while we sprint on the [500-Tri Challenge](./SPEC_LOW_POLY_500.md) (shrinkwrap modular wardrobe authoring is implemented in [`../../threejs-khr-body/README.md`](../../threejs-khr-body/README.md)).
 
 Goal: **Dreamcast / PS2 HD** stylized NPCs (**1,500–3,500 tris**) with **separate Blender-fitted clothing meshes** bound to a **single shared skeleton** across 4 body archetypes.
 

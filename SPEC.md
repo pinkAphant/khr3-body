@@ -58,8 +58,7 @@ R3F runs callbacks of equal priority in subscription order, which follows mount 
 | 1 | `<BodyInput>` | keyboard/pad/touch | `ecctrl.setMovement({...partial})`. Only changed fields; zero allocation (reuse one object). |
 | 2 | `<PhysicsWorld>` stepper | `delta` | `world.timestep = dt; step(dt)`. Joints step first with the same `dt`. |
 | 3 | `<Ecctrl>` | Rapier body | impulses for the next step, and its live handle fields (`currPos`, `currQuat`, `isOnGround`, …) |
-| 4 | `<BodyCameraSync>` | `handle.currPos` / `currQuat` (live `Vector3`s, **never cloned**) | `cameraControls.moveTo(x, y + EYE_OFFSET_Y, z, smooth)`, `update(0)` |
-| 5 | `<ViewModelSync>` | the camera | copy the view-model group's `position`/`quaternion` from the camera |
+| 4 | `<BodyPostEcctrlSync>` ([src/KhrBody.tsx](./src/KhrBody.tsx)) | `handle.currPos` / `bodyYAxis` + `state.camera` | `stepCameraSync` (`moveTo` + `update(0)`) and copies `position`/`quaternion` onto `KhrBody_ViewModel` |
 
 Imperative-ref rules (from the ecctrl api-reference):
 - Handle fields are **live objects**. Read them inside `useFrame`; clone only for a persistent snapshot.
@@ -82,11 +81,17 @@ export function bodySpawnPosition(x: number, floorY: number, z: number, b?: Body
 export function withExcludeCharacterRay(userData?: Record<string, unknown>): Record<string, unknown>;
 export function stepCameraSync(controls: unknown, pos: { x: number; y: number; z: number }, eyeOffsetY: number, smooth: boolean, bodyYAxis?: { x: number; y: number; z: number }): void;
 
-// @khr3/body/react (src/react.ts)
+// @khr3/body/react (src/react.ts, src/KhrBody.tsx, src/HeldItem.tsx)
 export function KhrBody(props: KhrBodyProps): JSX.Element;
-export interface KhrBodyHandle { ecctrl: EcctrlHandle | null; socket(id: BodySocketId): THREE.Object3D | null; }
+export interface KhrBodyHandle {
+  readonly ecctrl: EcctrlHandle | null;
+  readonly cameraControls: EcctrlCameraControlsHandle | null;
+  socket(id: BodySocketId): THREE.Object3D | null;
+  syncCameraStep(pos: { x: number; y: number; z: number }): void;
+}
 export type BodySocketId = "Socket_Hand_R" | "Socket_Hand_L" | "Socket_Head" | "Socket_Back";
 export function HeldItem(props: HeldItemProps): JSX.Element;
+export interface HeldItemHandle { /* setJointTarget / setRoleTarget / toggleRole */ }
 ```
 
 Seat handoff with `<KhrVehicle>` follows GAME_ENGINE_BLUEPRINT §3: `enable={false}` on enter; on exit, respawn at the CoM-corrected exit socket and seed `currLinVel`.
