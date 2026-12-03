@@ -243,6 +243,19 @@ describe("@khr3/body SI constants & SPEC.md §5 acceptance suite", () => {
       </>,
     );
     await world.stepFrames(2, 1 / 60);
+    const heldColliderPositions = () => {
+      const out: { x: number; y: number; z: number }[] = [];
+      world.rapierCtx.world.forEachCollider((col) => {
+        const parent = col.parent() as { userData?: { ecctrl?: { excludeCharacterRay?: boolean } } } | null;
+        if (parent?.userData?.ecctrl?.excludeCharacterRay === true) out.push(col.translation());
+      });
+      return out;
+    };
+    const slideCollider = () => heldColliderPositions().reduce((a, b) => (a.y > b.y ? a : b));
+    const initialPositions = heldColliderPositions();
+    assert.equal(initialPositions.length, 2);
+    close(Math.abs(initialPositions[0]!.y - initialPositions[1]!.y), 0.04, 1e-5);
+    const initialSlideZ = slideCollider().z;
 
     const handSocket = bodyRef.current!.socket("Socket_Hand_R");
     assert.ok(handSocket, "Socket_Hand_R exists on KhrBody");
@@ -260,6 +273,7 @@ describe("@khr3/body SI constants & SPEC.md §5 acceptance suite", () => {
 
     close(heldRef.current!.getRoleValue("slide"), -0.042, 1e-3);
     close(slideSpec.object.position.z, -0.042, 1e-3);
+    close(slideCollider().z, initialSlideZ - 0.042, 1e-5);
     assert.equal(world.rapierCtx.world.impulseJoints.len(), 0, "Zero Rapier impulse joints used");
     await world.unmount();
   });

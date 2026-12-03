@@ -49,6 +49,11 @@ const _invQ = new THREE.Quaternion();
 const _worldPos = new THREE.Vector3();
 const _worldQuat = new THREE.Quaternion();
 const _stepQuat = new THREE.Quaternion();
+const _invScene = new THREE.Matrix4();
+const _colliderPose = new THREE.Matrix4();
+const _colliderPos = new THREE.Vector3();
+const _colliderQuat = new THREE.Quaternion();
+const _colliderScale = new THREE.Vector3();
 
 function effectiveInertia(body: KhrBodySpec, joint: KhrJointSpec): number {
   if (joint.kind === "fixed") return 1;
@@ -83,14 +88,43 @@ export function HeldItem({ ref, bundle, socket, bodyRef, parentSocketObject, use
   const colliderEntries = useMemo(() => {
     const entries: Array<{
       key: string;
-      nodeName: string;
+      body: KhrBodySpec;
       spec: KhrBodySpec["colliders"][number];
+      position: [number, number, number];
+      quaternion: [number, number, number, number];
+      localMatrix: THREE.Matrix4;
       ref: { current: RapierCollider | null };
     }> = [];
+    const bodyMatrix = new THREE.Matrix4();
+    const colMatrix = new THREE.Matrix4();
+    const composed = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    const one = new THREE.Vector3(1, 1, 1);
     for (const b of bundle.bodies) {
+      bodyMatrix.compose(
+        new THREE.Vector3().fromArray(b.localPosition),
+        new THREE.Quaternion().fromArray(b.localQuaternion),
+        one,
+      );
       for (let k = 0; k < b.colliders.length; k++) {
         const c = b.colliders[k];
-        entries.push({ key: `${b.nodeName}:${k}`, nodeName: b.nodeName, spec: c, ref: { current: null } });
+        colMatrix.compose(
+          new THREE.Vector3().fromArray(c.localPosition),
+          new THREE.Quaternion().fromArray(c.localQuaternion),
+          one,
+        );
+        composed.multiplyMatrices(bodyMatrix, colMatrix).decompose(pos, quat, scl);
+        entries.push({
+          key: `${b.nodeName}:${k}`,
+          body: b,
+          spec: c,
+          position: [pos.x, pos.y, pos.z],
+          quaternion: [quat.x, quat.y, quat.z, quat.w],
+          localMatrix: colMatrix.clone(),
+          ref: { current: null },
+        });
       }
     }
     return entries;
@@ -204,6 +238,19 @@ export function HeldItem({ ref, bundle, socket, bodyRef, parentSocketObject, use
       }
     }
 
+    bundle.scene.updateWorldMatrix(true, true);
+    _invScene.copy(bundle.scene.matrixWorld).invert();
+    for (const entry of colliderEntries) {
+      const col = entry.ref.current;
+      if (!entry.body.joint || !col) continue;
+      _colliderPose
+        .multiplyMatrices(_invScene, entry.body.object.matrixWorld)
+        .multiply(entry.localMatrix)
+        .decompose(_colliderPos, _colliderQuat, _colliderScale);
+      col.setTranslationWrtParent(_colliderPos);
+      col.setRotationWrtParent(_colliderQuat);
+    }
+
     const rb = rbRef.current;
     const targetSocket = parentSocketObject ?? bodyRef?.current?.socket(socket) ?? fallbackSocketRef.current;
     if (!rb || !targetSocket) return;
@@ -246,7 +293,7 @@ export function HeldItem({ ref, bundle, socket, bodyRef, parentSocketObject, use
       <group ref={fallbackSocketRef} name={`HeldItem_Fallback_${socket}`} />
       <RigidBody ref={rbRef} type="kinematicPosition" colliders={false} sensor userData={mergedUserData}>
         {colliderEntries.map((e) => (
-          <KhrCollider key={e.key} ref={e.ref} c={e.spec} />
+          <KhrCollider key={e.key} ref={e.ref} c={e.spec} position={e.position} quaternion={e.quaternion} />
         ))}
       </RigidBody>
     </>

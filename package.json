@@ -1,6 +1,6 @@
 {
   "name": "@khr3/body",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "First-person and third-person SI body for khr3: capsule constants, camera sync, shadow-preserving 1P head cull, and view-model held-item sockets on @pinkaphant/ecctrl.",
   "license": "MIT",
   "type": "module",
