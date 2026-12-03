@@ -13,10 +13,13 @@ import {
   BODY_SOCKET_IDS,
   HeldItem,
   KhrBody,
+  bodyCameraDistance,
   bodyEyeOffsetY,
   bodyRestCenterY,
   bodySpawnPosition,
   bodyStandingHeight,
+  scaleBodySiForHeight,
+  setFirstPersonHeadCull,
   stepCameraSync,
   withExcludeCharacterRay,
   type HeldItemHandle,
@@ -93,11 +96,16 @@ async function mountHeadlessWorld(ui: ReactNode) {
 }
 
 describe("@khr3/body SI constants & SPEC.md §5 acceptance suite", () => {
-  it("1. SI height: stands 1.75 m tall with centre at 0.95 m and eye at 1.62 m (0.67 m offset)", () => {
+  it("1. SI height, perspective distances, and proportional height scaling", () => {
     close(bodyRestCenterY(), 0.95);
     close(bodyStandingHeight(), 1.75);
     close(bodyEyeOffsetY(), 0.67);
     close(bodyRestCenterY() + bodyEyeOffsetY(), BODY_SI.eyeHeight);
+    close(bodyCameraDistance("first"), 0.02);
+    close(bodyCameraDistance("third"), 3.2);
+    const tall = scaleBodySiForHeight(2.1);
+    close(bodyStandingHeight(tall), 2.1, 1e-9);
+    close(tall.firstPersonDistance, 0.02, 1e-9);
     const [, y] = bodySpawnPosition(0, 2, 0);
     close(y - bodyRestCenterY(), 2);
     const merged = withExcludeCharacterRay({ customTag: "pistol", ecctrl: { excludeVehicleRay: true } });
@@ -109,10 +117,11 @@ describe("@khr3/body SI constants & SPEC.md §5 acceptance suite", () => {
     assert.throws(() => bodyRestCenterY({ ...BODY_SI, capsuleRadius: 0 }), RangeError);
     assert.throws(() => bodyRestCenterY({ ...BODY_SI, floatHeight: Number.NaN }), RangeError);
     assert.throws(() => bodyEyeOffsetY({ ...BODY_SI, eyeHeight: 0.5 }), RangeError);
+    assert.throws(() => scaleBodySiForHeight(0.2), RangeError);
     assert.deepEqual([...BODY_SOCKET_IDS], ["Socket_Hand_R", "Socket_Hand_L", "Socket_Head", "Socket_Back"]);
   });
 
-  it("2. Grounding without hacks: headless Rapier <PhysicsWorld> + <KhrBody> settles to BODY_SI.restCenterY ± 5 mm at 1/60, 1/120, 1/144 dt", async () => {
+  it("2. Grounding without hacks & 1P/3P perspective lockForward sync at 1/60, 1/120, 1/144 dt", async () => {
     const targetY = bodyRestCenterY();
     for (const dt of [1 / 60, 1 / 120, 1 / 144]) {
       const bodyRef = { current: null as KhrBodyHandle | null };
@@ -129,7 +138,14 @@ describe("@khr3/body SI constants & SPEC.md §5 acceptance suite", () => {
       const ctrl = bodyRef.current?.ecctrl;
       assert.ok(ctrl, "KhrBody exposed live EcctrlHandle");
       assert.equal(ctrl.isOnGround, true, `dt=${dt}: expected isOnGround === true`);
+      assert.equal(ctrl.lockForward, true, "1st-person defaults lockForward to true");
       close(ctrl.currPos.y, targetY, 0.005, `dt=${dt}: settled currPos.y=${ctrl.currPos.y.toFixed(5)} outside ${targetY} ± 0.005 m`);
+
+      await ReactThreeTestRenderer.act(async () => {
+        bodyRef.current!.setPerspective("third", false);
+      });
+      assert.equal(bodyRef.current!.perspective, "third");
+      assert.equal(ctrl.lockForward, false, "3rd-person switches lockForward to false");
 
       const rbUserData = ctrl.body.userData as Record<string, any>;
       assert.equal(rbUserData.playerTag, "hero");
@@ -139,7 +155,31 @@ describe("@khr3/body SI constants & SPEC.md §5 acceptance suite", () => {
     }
   });
 
-  it("3. Zero allocation: 600 frames of stepCameraSync allocate zero heap objects", () => {
+  it("3. Shadow-preserving 1P head guillotine isolates shared materials without hiding torso or dropping castShadow", () => {
+    const sharedSkinMat = new THREE.MeshStandardMaterial({ color: 0xffccaa });
+    const torsoMesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.5, 0.2), sharedSkinMat);
+    const headRoot = new THREE.Group();
+    const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11), sharedSkinMat);
+    headMesh.castShadow = true;
+    headRoot.add(headMesh);
+
+    setFirstPersonHeadCull(headRoot, true);
+    const headMat = headMesh.material as THREE.MeshStandardMaterial;
+    assert.notEqual(headMat, sharedSkinMat, "Cloned head material so shared torso material stays visible");
+    assert.equal(headMat.colorWrite, false);
+    assert.equal(headMat.depthWrite, false);
+    assert.equal(headMat.visible, true, "Material stays visible so WebGLShadowMap still renders shadow");
+    assert.equal(headMesh.castShadow, true);
+    assert.equal(sharedSkinMat.colorWrite, true);
+    assert.equal(sharedSkinMat.depthWrite, true);
+
+    setFirstPersonHeadCull(headRoot, false);
+    assert.equal(headMat.colorWrite, true);
+    assert.equal(headMat.depthWrite, true);
+    void torsoMesh;
+  });
+
+  it("4. Zero allocation: 600 frames of stepCameraSync allocate zero heap objects", () => {
     let lastX = 0, lastY = 0, lastZ = 0;
     const mockControls = {
       moveTo(x: number, y: number, z: number) { lastX = x; lastY = y; lastZ = z; },
@@ -160,7 +200,7 @@ describe("@khr3/body SI constants & SPEC.md §5 acceptance suite", () => {
     close(lastZ, -3.0);
   });
 
-  it("4. Held item: mounts @khr3/core pistol bundle at Socket_Hand_R, drives setRoleTarget('slide', -0.055) via JointRegistryContext to clamped limit with zero impulse joints", async () => {
+  it("5. Held item: mounts @khr3/core pistol bundle at Socket_Hand_R, drives setRoleTarget('slide', -0.055) via JointRegistryContext to clamped limit with zero impulse joints", async () => {
     const root = new THREE.Group();
     const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.18));
     receiver.name = "Receiver";
@@ -224,7 +264,7 @@ describe("@khr3/body SI constants & SPEC.md §5 acceptance suite", () => {
     await world.unmount();
   });
 
-  it("5. Source audit: balanced-paren scanner detects all positive useFrame priorities and verifies src/ is clean", () => {
+  it("6. Source audit: balanced-paren scanner detects all positive useFrame priorities and verifies src/ is clean", () => {
     assert.equal(hasPositiveUseFramePriority("useFrame(cb, 2)"), true);
     assert.equal(hasPositiveUseFramePriority("useFrame(() => { x(); }, 2)"), true);
     assert.equal(hasPositiveUseFramePriority("useFrame(\n  (state) => {\n    foo(bar());\n  },\n  1\n)"), true);

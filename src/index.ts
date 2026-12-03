@@ -3,6 +3,8 @@
  * for `@pinkaphant/ecctrl` `<Ecctrl>` and `<EcctrlCameraControls>`.
  */
 
+export type BodyPerspective = "first" | "third";
+
 export interface BodySiConstants {
   /** `<Ecctrl capsuleHalfHeight>` in metres. */
   readonly capsuleHalfHeight: number;
@@ -74,6 +76,32 @@ export function bodyEyeOffsetY(b: BodySiConstants = BODY_SI): number {
   const off = b.eyeHeight - bodyRestCenterY(b);
   if (!(off > 0)) throw new RangeError("@khr3/body: eyeHeight must sit above the body centre");
   return off;
+}
+
+/** Camera dolly distance for `"first"` (`firstPersonDistance`) or `"third"` (`thirdPersonDistance`) person. */
+export function bodyCameraDistance(
+  perspective: BodyPerspective = "first",
+  b: BodySiConstants = BODY_SI,
+): number {
+  assertBody(b);
+  return perspective === "first" ? b.firstPersonDistance : b.thirdPersonDistance;
+}
+
+/** Proportionally scales `base` SI capsule, float, eye, and 3rd-person distance for a character of `heightM` metres. */
+export function scaleBodySiForHeight(heightM: number, base: BodySiConstants = BODY_SI): BodySiConstants {
+  assertBody(base);
+  if (!(typeof heightM === "number" && Number.isFinite(heightM) && heightM > 0.4)) {
+    throw new RangeError(`@khr3/body: heightM must be a finite number > 0.4, got ${String(heightM)}`);
+  }
+  const ratio = heightM / bodyStandingHeight(base);
+  return Object.freeze({
+    capsuleHalfHeight: base.capsuleHalfHeight * ratio,
+    capsuleRadius: base.capsuleRadius * ratio,
+    floatHeight: base.floatHeight * ratio,
+    eyeHeight: base.eyeHeight * ratio,
+    firstPersonDistance: base.firstPersonDistance,
+    thirdPersonDistance: base.thirdPersonDistance * ratio,
+  });
 }
 
 /** Spawn position whose feet rest on `floorY`. */

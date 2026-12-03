@@ -19,7 +19,7 @@ That's the whole package. It is not a second character controller.
 | Hand/head/back socket frames for held `.glb` items | Item cycle & inventory logic (the game layer owns this) |
 | Input mapping to a partial `setMovement` | Gameplay ECS, inventory, NPC brains (the game layer owns these) |
 
-Peers: `react`, `three`, `@react-three/fiber`, `@react-three/rapier`, `@khr3/core` (`^0.2.20`), `@pinkaphant/ecctrl` (`2.0.4-beta.9`). Optional: `@khr3/assets`.
+Peers: `react`, `three`, `@react-three/fiber`, `@react-three/rapier`, `@khr3/core` (`>=0.2.20`), `@pinkaphant/ecctrl` (`>=2.0.4-beta.12`). Optional: `@khr3/assets`.
 
 ## 2. Where it comes from (migration source)
 

@@ -1,7 +1,7 @@
 {
   "name": "@khr3/body",
-  "version": "0.1.1",
-  "description": "First-person and third-person SI body for khr3: capsule constants, camera sync, and view-model held-item sockets on @pinkaphant/ecctrl.",
+  "version": "0.2.0",
+  "description": "First-person and third-person SI body for khr3: capsule constants, camera sync, shadow-preserving 1P head cull, and view-model held-item sockets on @pinkaphant/ecctrl.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -51,8 +51,8 @@
     "lint": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@khr3/core": "^0.2.20",
-    "@pinkaphant/ecctrl": "2.0.4-beta.9",
+    "@khr3/core": ">=0.2.20",
+    "@pinkaphant/ecctrl": ">=2.0.4-beta.12",
     "@react-three/drei": ">=10.7",
     "@react-three/fiber": ">=9.4",
     "@react-three/rapier": ">=2.2.0",
@@ -70,8 +70,8 @@
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "^0.19.2",
-    "@khr3/core": "^0.2.20",
-    "@pinkaphant/ecctrl": "2.0.4-beta.9",
+    "@khr3/core": "^0.2.22",
+    "@pinkaphant/ecctrl": "2.0.4-beta.12",
     "@playwright/test": "^1.65.1",
     "@preact/signals-core": "^1.14.5",
     "@react-three/drei": "^10.7.7",
